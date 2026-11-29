@@ -44,7 +44,9 @@ func CheckStaleness(project *detect.Project) (stale, fresh, missing []string, er
 	for _, pkg := range project.Packages {
 		// Compute the expected .aid file name (same logic as generate)
 		aidName := pkg.Name
-		if nameCount[pkg.Name] > 1 {
+		if pkg.AidName != "" {
+			aidName = pkg.AidName // set by detectors whose generator names files differently (Rust)
+		} else if nameCount[pkg.Name] > 1 {
 			clean := strings.ReplaceAll(pkg.Dir, string(filepath.Separator), "_")
 			clean = strings.TrimPrefix(clean, "internal_")
 			clean = strings.TrimPrefix(clean, "src_internal_")
