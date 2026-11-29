@@ -10,7 +10,7 @@ import (
 
 // Project holds detected project metadata.
 type Project struct {
-	Language     string // "Go", "TypeScript", "Python", "C#"
+	Language     string // "Go", "Rust", "TypeScript", "Python", "C#"
 	Evidence     string // what file triggered detection, e.g. "found go.mod"
 	Module       string // module/package name
 	SourceRoot   string // root directory of source
@@ -38,6 +38,11 @@ func Detect(dir string) (*Project, error) {
 		return p, nil
 	}
 
+	// Try Rust (a Cargo.toml at the root)
+	if p, err := detectRust(absDir); err == nil {
+		return p, nil
+	}
+
 	// Try TypeScript
 	if p, err := detectTypeScript(absDir); err == nil {
 		return p, nil
@@ -53,7 +58,7 @@ func Detect(dir string) (*Project, error) {
 		return p, nil
 	}
 
-	return nil, fmt.Errorf("could not detect project language in %s (no go.mod, package.json, pyproject.toml, or .csproj found)", dir)
+	return nil, fmt.Errorf("could not detect project language in %s (no go.mod, Cargo.toml, package.json, pyproject.toml, or .csproj found)", dir)
 }
 
 func detectGo(dir string) (*Project, error) {
@@ -136,6 +141,193 @@ func findGoPackages(root string) []PackageInfo {
 	})
 
 	return packages
+}
+
+// detectRust recognizes a Cargo crate or workspace. Each source directory of
+// each crate is one AID module, matching aid-gen-rust: `src/` → <crate>,
+// `src/a/b/` → <crate>/a/b, written as <crate>.a.b.aid.
+func detectRust(dir string) (*Project, error) {
+	if _, err := os.Stat(filepath.Join(dir, "Cargo.toml")); err != nil {
+		return nil, err
+	}
+	var packages []PackageInfo
+	addCrate := func(path string) {
+		crate := cargoPackageName(filepath.Join(path, "Cargo.toml"))
+		if crate == "" {
+			return
+		}
+		src := filepath.Join(path, "src")
+		seen := map[string]bool{}
+		filepath.Walk(src, func(p string, fi os.FileInfo, err error) error {
+			if err != nil {
+				return nil
+			}
+			if fi.IsDir() {
+				if strings.HasPrefix(fi.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(p, ".rs") {
+				return nil
+			}
+			d := filepath.Dir(p)
+			if seen[d] {
+				return nil
+			}
+			seen[d] = true
+			relSrc, _ := filepath.Rel(src, d)
+			aidName := crate
+			if relSrc != "." {
+				aidName = crate + "." + strings.ReplaceAll(filepath.ToSlash(relSrc), "/", ".")
+			}
+			rel, _ := filepath.Rel(dir, d)
+			packages = append(packages, PackageInfo{Name: filepath.Base(d), Dir: rel, AidName: aidName})
+			return nil
+		})
+	}
+	if members, excludes, ok := cargoWorkspace(filepath.Join(dir, "Cargo.toml")); ok {
+		// A workspace: exactly its members (what aid-gen-rust documents).
+		excluded := map[string]bool{}
+		for _, pat := range excludes {
+			matches, _ := filepath.Glob(filepath.Join(dir, pat))
+			for _, m := range matches {
+				excluded[m] = true
+			}
+		}
+		seenCrate := map[string]bool{}
+		for _, pat := range members {
+			matches, _ := filepath.Glob(filepath.Join(dir, pat))
+			for _, m := range matches {
+				if !excluded[m] && !seenCrate[m] {
+					seenCrate[m] = true
+					addCrate(m)
+				}
+			}
+		}
+		if !seenCrate[dir] {
+			addCrate(dir) // root package of a workspace, if any
+		}
+	} else {
+		filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+			if err != nil || !info.IsDir() {
+				return nil
+			}
+			name := info.Name()
+			if path != dir && (strings.HasPrefix(name, ".") || name == "target" || name == "node_modules" || name == "vendor") {
+				return filepath.SkipDir
+			}
+			addCrate(path)
+			return nil
+		})
+	}
+	if len(packages) == 0 {
+		return nil, fmt.Errorf("Cargo project without Rust sources")
+	}
+	module := cargoPackageName(filepath.Join(dir, "Cargo.toml"))
+	if module == "" {
+		module = filepath.Base(dir)
+	}
+	return &Project{
+		Language:     "Rust",
+		Evidence:     "found Cargo.toml",
+		Module:       module,
+		SourceRoot:   dir,
+		AidDir:       filepath.Join(dir, ".aidocs"),
+		PackageCount: len(packages),
+		Packages:     packages,
+	}, nil
+}
+
+// cargoWorkspace reads the `members` and `exclude` arrays of a Cargo.toml
+// [workspace] table. ok is false when the file has no [workspace].
+func cargoWorkspace(path string) (members, excludes []string, ok bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, false
+	}
+	inWorkspace := false
+	var current *[]string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if i := strings.Index(line, "#"); i >= 0 && !strings.Contains(line[:i], `"`) {
+			line = strings.TrimSpace(line[:i])
+		}
+		if current != nil {
+			*current = append(*current, quotedStrings(line)...)
+			if strings.Contains(line, "]") {
+				current = nil
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			inWorkspace = line == "[workspace]"
+			if inWorkspace {
+				ok = true
+			}
+			continue
+		}
+		if !inWorkspace {
+			continue
+		}
+		k, v, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		var target *[]string
+		switch strings.TrimSpace(k) {
+		case "members":
+			target = &members
+		case "exclude":
+			target = &excludes
+		default:
+			continue
+		}
+		*target = append(*target, quotedStrings(v)...)
+		if !strings.Contains(v, "]") {
+			current = target
+		}
+	}
+	return members, excludes, ok
+}
+
+func quotedStrings(s string) []string {
+	var out []string
+	for {
+		i := strings.IndexAny(s, `"'`)
+		if i < 0 {
+			return out
+		}
+		q := s[i]
+		j := strings.IndexByte(s[i+1:], q)
+		if j < 0 {
+			return out
+		}
+		out = append(out, s[i+1:i+1+j])
+		s = s[i+2+j:]
+	}
+}
+
+// cargoPackageName returns `name` from a Cargo.toml's [package] table, or "".
+func cargoPackageName(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	inPackage := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inPackage = line == "[package]"
+			continue
+		}
+		if inPackage && strings.HasPrefix(line, "name") {
+			if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == "name" {
+				return strings.Trim(strings.TrimSpace(v), `"'`)
+			}
+		}
+	}
+	return ""
 }
 
 func detectTypeScript(dir string) (*Project, error) {

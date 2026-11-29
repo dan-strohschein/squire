@@ -115,10 +115,10 @@ With [L2 enrichment](https://github.com/dan-strohschein/AID-Docs) (AI-assisted, 
 | TypeScript | `aid-gen-ts` | Stable |
 | C# | `aid-gen-cs` | Stable |
 | Python | `aid-gen` | Stable |
-| Rust | — | Planned |
+| Rust | `aid-gen-rust` | Stable |
 | Java/Kotlin | — | Planned |
 
-Squire auto-detects the language from project markers (`go.mod`, `package.json`, `*.csproj`, `pyproject.toml`). Generators are installed on demand.
+Squire auto-detects the language from project markers (`go.mod`, `Cargo.toml`, `package.json`, `*.csproj`, `pyproject.toml`). Generators are installed on demand. Install the Rust one with `cargo install --git https://github.com/dan-strohschein/AID-Docs aid-gen-rust`; squire looks for it on `PATH` and in `~/.cargo/bin`, and runs it with `--internal` over the whole Cargo workspace (members and `exclude` are honored).
 
 ## AI Integration
 
