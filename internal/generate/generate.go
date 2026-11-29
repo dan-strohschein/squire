@@ -42,6 +42,9 @@ func Generate(project *detect.Project) (*Result, error) {
 		return generateExternal(project, "aid-gen")
 	case "C#":
 		return generateExternal(project, "aid-gen-cs")
+	case "Rust":
+		// --internal: private fns carry most of a Rust crate's call graph.
+		return generateExternal(project, "aid-gen-rust", "--internal")
 	default:
 		return nil, fmt.Errorf("unsupported language: %s", project.Language)
 	}
@@ -133,13 +136,14 @@ func generateGo(project *detect.Project) (*Result, error) {
 	return result, nil
 }
 
-func generateExternal(project *detect.Project, generatorName string) (*Result, error) {
+func generateExternal(project *detect.Project, generatorName string, extraArgs ...string) (*Result, error) {
 	genPath, err := FindGenerator(generatorName)
 	if err != nil {
 		return nil, fmt.Errorf("%s not found: %w\nInstall it with: squire install %s", generatorName, err, generatorName)
 	}
 
-	cmd := exec.Command(genPath, "--output", project.AidDir, project.SourceRoot)
+	args := append(append([]string{}, extraArgs...), "--output", project.AidDir, project.SourceRoot)
+	cmd := exec.Command(genPath, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
@@ -166,6 +170,8 @@ func FindGenerator(language string) (string, error) {
 		names = []string{"aid-gen"}
 	case "csharp", "cs":
 		names = []string{"aid-gen-cs"}
+	case "rust", "rs":
+		names = []string{"aid-gen-rust"}
 	default:
 		names = []string{language}
 	}
@@ -174,7 +180,7 @@ func FindGenerator(language string) (string, error) {
 		if p, err := exec.LookPath(name); err == nil {
 			return p, nil
 		}
-		for _, dir := range []string{"/usr/local/bin", filepath.Join(os.Getenv("HOME"), "go", "bin")} {
+		for _, dir := range []string{"/usr/local/bin", filepath.Join(os.Getenv("HOME"), "go", "bin"), filepath.Join(os.Getenv("HOME"), ".cargo", "bin")} {
 			p := filepath.Join(dir, name)
 			if _, err := os.Stat(p); err == nil {
 				return p, nil
