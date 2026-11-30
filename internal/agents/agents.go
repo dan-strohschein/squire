@@ -44,6 +44,11 @@ func Generate(project *detect.Project, stats *generate.GraphStats) error {
 	// Project-specific section
 	b.WriteString("## This Project\n\n")
 	b.WriteString(fmt.Sprintf("- **Language:** %s\n", project.Language))
+	for _, ex := range project.Extras {
+		if ex.GeneratorPath != "" {
+			b.WriteString(fmt.Sprintf("- **Also:** %s (%d modules; `@lang slang` .aid files, entry points carry `@shader_stage`)\n", ex.Language, len(ex.Packages)))
+		}
+	}
 	b.WriteString(fmt.Sprintf("- **Packages:** %d (see manifest.aid for full list)\n", project.PackageCount))
 
 	// Detect entry points

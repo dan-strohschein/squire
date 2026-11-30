@@ -85,6 +85,7 @@ func cmdInit(args []string) {
 	fmt.Printf("  Language:    %s (%s)\n", project.Language, project.Evidence)
 	fmt.Printf("  Module:      %s\n", project.Module)
 	fmt.Printf("  Packages:    %d packages in %s\n", project.PackageCount, project.SourceRoot)
+	printExtras(project)
 	fmt.Println()
 
 	// Step 2: Check generator is available
@@ -229,7 +230,18 @@ func cmdStatus(args []string) {
 
 	total := len(stale) + len(fresh) + len(missing)
 	fmt.Printf(".aidocs/ status for %s (%s)\n\n", project.Module, project.Language)
-	fmt.Printf("  Packages detected: %d\n", project.PackageCount)
+	fmt.Printf("  Packages detected: %d", project.PackageCount)
+	for _, ex := range project.Extras {
+		if ex.GeneratorPath != "" {
+			fmt.Printf(" + %d %s", len(ex.Packages), ex.Language)
+		}
+	}
+	fmt.Println()
+	for _, ex := range project.Extras {
+		if ex.GeneratorPath == "" {
+			fmt.Printf("  %s:%s%s found, not documented (%s not installed: %s)\n", ex.Language, strings.Repeat(" ", max(1, 18-len(ex.Language))), ex.Evidence, ex.Generator, ex.Install)
+		}
+	}
 	fmt.Printf("  AID files:         %d\n", aidCount)
 
 	if total > 0 {
@@ -293,6 +305,18 @@ func cmdDoctor(args []string) {
 	// Check project
 	dir := "."
 	project, err := detect.Detect(dir)
+	if err == nil {
+		for _, ex := range project.Extras {
+			if ex.GeneratorPath != "" {
+				fmt.Printf("  ✓ %s (%s, for %s)\n", ex.Generator, ex.GeneratorPath, ex.Evidence)
+			} else {
+				fmt.Printf("  ⚠ %s not found, so %s go undocumented\n", ex.Generator, ex.Evidence)
+				fmt.Printf("    Install: %s\n", ex.Install)
+				warnings++
+			}
+		}
+		fmt.Println()
+	}
 	if err != nil {
 		fmt.Printf("Checking project...\n")
 		fmt.Printf("  ✗ No project detected in current directory\n")
@@ -1051,4 +1075,16 @@ Examples:
   squire estimate --plan plan.md
   squire estimate Handler NotificationService
 `)
+}
+
+// printExtras lists secondary languages found next to the main one.
+func printExtras(project *detect.Project) {
+	for _, ex := range project.Extras {
+		if ex.GeneratorPath != "" {
+			fmt.Printf("  Also:        %s (%s, %d directories, via %s)\n", ex.Language, ex.Evidence, len(ex.Packages), ex.Generator)
+		} else {
+			fmt.Printf("  Also:        %s (%s), skipped: %s not installed\n", ex.Language, ex.Evidence, ex.Generator)
+			fmt.Printf("               Install with: %s\n", ex.Install)
+		}
+	}
 }
