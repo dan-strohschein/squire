@@ -116,9 +116,12 @@ With [L2 enrichment](https://github.com/dan-strohschein/AID-Docs) (AI-assisted, 
 | C# | `aid-gen-cs` | Stable |
 | Python | `aid-gen` | Stable |
 | Rust | `aid-gen-rust` | Stable |
+| Slang / HLSL shaders (alongside any language) | `aid-gen-slang` | New |
 | Java/Kotlin | — | Planned |
 
 Squire auto-detects the language from project markers (`go.mod`, `Cargo.toml`, `package.json`, `*.csproj`, `pyproject.toml`). Generators are installed on demand. Install the Rust one with `cargo install --git https://github.com/dan-strohschein/AID-Docs aid-gen-rust`; squire looks for it on `PATH` and in `~/.cargo/bin`, and runs it with `--internal` over the whole Cargo workspace (members and `exclude` are honored).
+
+Shaders are picked up next to whichever language the project uses. When squire finds `.slang`, `.slangh`, `.hlsl` or `.hlsli` files (outside `target/`, `tests/`, `third_party/`, `vendor/` and hidden directories), it runs `aid-gen-slang` into the same `.aidocs/` *before* the main generator. Rust calls such as `compute_pipeline(device, compiler, "gather.slang", "gather_rays")` then link to the shader entry points, so `squire query callstack` follows host code into the GPU kernels. Install it with `cargo install --git https://github.com/dan-strohschein/AID-Docs aid-gen-slang`. Module names come from the generator itself (`aid-gen-slang --list`), so `squire status` counts shader modules as packages (`Packages detected: 86 + 8 Slang`). Without the generator, `init`, `status` and `doctor` say the shaders are undocumented and how to install it, and generation of the main language goes ahead.
 
 ## AI Integration
 

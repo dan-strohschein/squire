@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dan-strohschein/aidkit/pkg/parser"
 	"github.com/dan-strohschein/cartograph/pkg/graph"
@@ -33,6 +34,66 @@ func Generate(project *detect.Project) (*Result, error) {
 		return nil, fmt.Errorf("create .aidocs/: %w", err)
 	}
 
+	// Secondary languages first: aid-gen-rust links shader-name literals to
+	// the shader .aid files it finds in .aidocs/.
+	before := snapshotAids(project.AidDir)
+	var extraWarnings []string
+	extraPkgs := 0
+	for _, ex := range project.Extras {
+		if ex.GeneratorPath == "" {
+			extraWarnings = append(extraWarnings, fmt.Sprintf("%s (%s) skipped: %s not found. Install it with: %s", ex.Language, ex.Evidence, ex.Generator, ex.Install))
+			continue
+		}
+		cmd := exec.Command(ex.GeneratorPath, "--output", project.AidDir, project.SourceRoot)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			extraWarnings = append(extraWarnings, fmt.Sprintf("%s generator failed: %v", ex.Language, err))
+			continue
+		}
+		extraPkgs += len(ex.Packages)
+	}
+
+	res, err := generatePrimary(project)
+	if err != nil {
+		return nil, err
+	}
+	if len(project.Extras) > 0 {
+		res.Warnings = append(extraWarnings, res.Warnings...)
+		res.PackagesProcessed += extraPkgs
+		res.FilesGenerated = countWritten(project.AidDir, before)
+	}
+	return res, nil
+}
+
+// snapshotAids records the modification time of each .aid file in dir
+// (other than the manifest).
+func snapshotAids(dir string) map[string]time.Time {
+	snap := map[string]time.Time{}
+	aids, _ := filepath.Glob(filepath.Join(dir, "*.aid"))
+	for _, a := range aids {
+		if filepath.Base(a) == "manifest.aid" {
+			continue
+		}
+		if st, err := os.Stat(a); err == nil {
+			snap[a] = st.ModTime()
+		}
+	}
+	return snap
+}
+
+// countWritten counts .aid files that are new or changed since the snapshot.
+func countWritten(dir string, before map[string]time.Time) int {
+	n := 0
+	for a, t := range snapshotAids(dir) {
+		if old, ok := before[a]; !ok || !old.Equal(t) {
+			n++
+		}
+	}
+	return n
+}
+
+func generatePrimary(project *detect.Project) (*Result, error) {
 	switch project.Language {
 	case "Go":
 		return generateGo(project)
@@ -147,14 +208,16 @@ func generateExternal(project *detect.Project, generatorName string, extraArgs .
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
+	before := snapshotAids(project.AidDir)
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("generator failed: %w", err)
 	}
 
-	aids, _ := filepath.Glob(filepath.Join(project.AidDir, "*.aid"))
+	// Count what this generator wrote, not shader modules or old files.
+	n := countWritten(project.AidDir, before)
 	return &Result{
-		PackagesProcessed: len(aids),
-		FilesGenerated:    len(aids),
+		PackagesProcessed: n,
+		FilesGenerated:    n,
 	}, nil
 }
 
@@ -172,19 +235,15 @@ func FindGenerator(language string) (string, error) {
 		names = []string{"aid-gen-cs"}
 	case "rust", "rs":
 		names = []string{"aid-gen-rust"}
+	case "slang", "hlsl":
+		names = []string{"aid-gen-slang"}
 	default:
 		names = []string{language}
 	}
 
 	for _, name := range names {
-		if p, err := exec.LookPath(name); err == nil {
+		if p := detect.LookGenerator(name); p != "" {
 			return p, nil
-		}
-		for _, dir := range []string{"/usr/local/bin", filepath.Join(os.Getenv("HOME"), "go", "bin"), filepath.Join(os.Getenv("HOME"), ".cargo", "bin")} {
-			p := filepath.Join(dir, name)
-			if _, err := os.Stat(p); err == nil {
-				return p, nil
-			}
 		}
 	}
 

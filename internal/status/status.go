@@ -40,12 +40,21 @@ func CheckStaleness(project *detect.Project) (stale, fresh, missing []string, er
 		nameCount[pkg.Name]++
 	}
 
+	// Packages of secondary languages (shaders) are named by their generator;
+	// without it installed they can't be generated, so they aren't counted.
+	pkgs := append([]detect.PackageInfo{}, project.Packages...)
+	for _, ex := range project.Extras {
+		if ex.GeneratorPath != "" {
+			pkgs = append(pkgs, ex.Packages...)
+		}
+	}
+
 	// For each detected package, check if an .aid file exists
-	for _, pkg := range project.Packages {
+	for _, pkg := range pkgs {
 		// Compute the expected .aid file name (same logic as generate)
 		aidName := pkg.Name
 		if pkg.AidName != "" {
-			aidName = pkg.AidName // set by detectors whose generator names files differently (Rust)
+			aidName = pkg.AidName // set by detectors whose generator names files differently (Rust, Slang)
 		} else if nameCount[pkg.Name] > 1 {
 			clean := strings.ReplaceAll(pkg.Dir, string(filepath.Separator), "_")
 			clean = strings.TrimPrefix(clean, "internal_")

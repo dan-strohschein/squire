@@ -17,6 +17,7 @@ type Project struct {
 	AidDir       string // .aidocs/ path
 	PackageCount int    // number of detected packages
 	Packages     []PackageInfo
+	Extras       []Extra // secondary languages (shaders), generated alongside
 }
 
 // PackageInfo describes a single package within the project.
@@ -32,6 +33,15 @@ func Detect(dir string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	p, err := detectPrimary(absDir, dir)
+	if err != nil {
+		return nil, err
+	}
+	p.Extras = detectExtras(absDir)
+	return p, nil
+}
+
+func detectPrimary(absDir, dir string) (*Project, error) {
 
 	// Try Go
 	if p, err := detectGo(absDir); err == nil {
