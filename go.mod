@@ -4,6 +4,6 @@ go 1.25.5
 
 require (
 	github.com/dan-strohschein/aidkit v0.1.0
-	github.com/dan-strohschein/cartograph v0.2.0
+	github.com/dan-strohschein/cartograph v0.4.0
 	github.com/dan-strohschein/chisel v0.1.0
 )
