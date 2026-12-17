@@ -12,3 +12,7 @@ dist/
 
 # Test artifacts
 *.test
+
+# Go workspace file (local development against sibling checkouts)
+go.work
+go.work.sum

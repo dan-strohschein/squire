@@ -21,7 +21,13 @@ Pipeline architecture — each command is a thin orchestrator over embedded libr
 - `github.com/dan-strohschein/cartograph` — Graph engine (pkg/graph, pkg/loader, pkg/query, pkg/output)
 - `github.com/dan-strohschein/chisel` — Refactoring engine (resolve, edit, patch)
 
-Local replace directives in go.mod point to sibling directories during development.
+go.mod pins published versions and must never contain local `replace` directives. To develop against sibling checkouts, use a `go.work` file (gitignored):
+
+```bash
+go work init . ../AID/tools/aidkit ../cartograph ../chisel
+```
+
+Before pushing, run `GOWORK=off go build ./...` to check that squire builds against the published versions.
 
 ## Build
 
