@@ -193,6 +193,12 @@ func cmdGenerate(args []string) {
 	}
 
 	fmt.Printf("  ✓ %d files updated in .aidocs/\n", result.FilesGenerated)
+	if len(result.Removed) > 0 {
+		fmt.Printf("  ✓ %d files removed, source is gone (%s)\n", len(result.Removed), strings.Join(result.Removed, ", "))
+	}
+	if len(result.NotGenerated) > 0 {
+		fmt.Printf("  ⚠ Still stale, the generator wrote no output: %s\n", strings.Join(result.NotGenerated, ", "))
+	}
 
 	// Rebuild AGENTS.md
 	graphStats, _ := generate.LoadGraphStats(project.AidDir)

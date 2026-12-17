@@ -38,19 +38,9 @@ func TestCheckStaleness_WithFixture(t *testing.T) {
 		t.Fatalf("CheckStaleness error: %v", err)
 	}
 
-	// The fixture has @code_version git:abc1234 which won't match real git
-	// so the package should be either stale (if git works in testdata) or fresh (if no git)
-	total := len(stale) + len(fresh) + len(missing)
-	if total == 0 {
-		t.Error("expected at least one package in stale/fresh/missing")
-	}
-	t.Logf("stale=%d fresh=%d missing=%d", len(stale), len(fresh), len(missing))
-}
-
-func TestGetGitHash_NonGitDir(t *testing.T) {
-	hash := getGitHash("/tmp")
-	// /tmp is not a git repo, should return empty string
-	if hash != "" {
-		t.Logf("getGitHash(/tmp) returned %q (might be inside a git repo)", hash)
+	// The fixture's .aid file exists but nothing records what it was generated
+	// from, so it must not be reported as fresh.
+	if len(stale) != 1 || len(fresh) != 0 || len(missing) != 0 {
+		t.Errorf("stale=%v fresh=%v missing=%v, want testpkg stale", stale, fresh, missing)
 	}
 }

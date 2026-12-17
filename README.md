@@ -221,7 +221,7 @@ After code changes, run:
 squire generate
 ```
 
-Squire compares each `.aid` file's `@code_version` against the current git HEAD for that package. Only stale packages are regenerated.
+Squire compares a hash of each package's source files with the one recorded in `.aidocs/.squire-state.json` when its `.aid` file was generated, so uncommitted edits and new files count too. If anything is stale, the project is regenerated and the `.aid` files of deleted packages are removed.
 
 ```
 Scanning for changes since last generation...

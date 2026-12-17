@@ -12,6 +12,7 @@ import (
 	"github.com/dan-strohschein/cartograph/pkg/graph"
 	"github.com/dan-strohschein/cartograph/pkg/loader"
 	"github.com/dan-strohschein/squire/internal/detect"
+	"github.com/dan-strohschein/squire/internal/freshness"
 )
 
 // Result holds the outcome of a generation run.
@@ -19,6 +20,10 @@ type Result struct {
 	PackagesProcessed int
 	FilesGenerated    int
 	Warnings          []string
+	Removed           []string // .aid files deleted because their package is gone
+	NotGenerated      []string // packages the generator produced nothing for
+
+	written map[string]bool // .aid file names the generator wrote
 }
 
 // GraphStats holds summary stats from the loaded graph.
@@ -28,12 +33,8 @@ type GraphStats struct {
 	CallEdges int
 }
 
-// Generate runs L1 AID generation for the given project.
-func Generate(project *detect.Project) (*Result, error) {
-	if err := os.MkdirAll(project.AidDir, 0755); err != nil {
-		return nil, fmt.Errorf("create .aidocs/: %w", err)
-	}
-
+// runGenerator runs the language's generator over the whole project.
+func runGenerator(project *detect.Project) (*Result, error) {
 	switch project.Language {
 	case "Go":
 		return generateGo(project)
@@ -54,26 +55,11 @@ func generateGo(project *detect.Project) (*Result, error) {
 		return nil, fmt.Errorf("aid-gen-go not found: %w\nInstall it with: go install github.com/dan-strohschein/aid-gen-go@latest", err)
 	}
 
-	result := &Result{}
+	result := &Result{written: map[string]bool{}}
 
-	// Detect duplicate package names and build unique file names.
+	// Packages sharing a name get unique file names,
 	// e.g., audit/handlers → audit_handlers.aid, export/handlers → export_handlers.aid
-	nameCount := map[string]int{}
-	for _, pkg := range project.Packages {
-		nameCount[pkg.Name]++
-	}
-	aidFileName := func(pkg detect.PackageInfo) string {
-		if nameCount[pkg.Name] > 1 {
-			// Use directory path with underscores: internal/audit/handlers → audit_handlers
-			clean := strings.ReplaceAll(pkg.Dir, string(filepath.Separator), "_")
-			clean = strings.TrimPrefix(clean, "internal_")
-			clean = strings.TrimPrefix(clean, "src_internal_")
-			clean = strings.TrimPrefix(clean, "src_")
-			clean = strings.TrimPrefix(clean, "pkg_")
-			return clean
-		}
-		return pkg.Name
-	}
+	aidNames := freshness.AidNames(project)
 
 	// Generate each package into a temp directory, then move to final name.
 	// This prevents packages with the same Go name from overwriting each other.
@@ -83,7 +69,7 @@ func generateGo(project *detect.Project) (*Result, error) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	for _, pkg := range project.Packages {
+	for i, pkg := range project.Packages {
 		pkgDir := filepath.Join(project.SourceRoot, pkg.Dir)
 
 		// Generate into temp dir (aid-gen-go writes <pkgname>.aid)
@@ -97,18 +83,24 @@ func generateGo(project *detect.Project) (*Result, error) {
 
 		// Move from temp to final location with unique name
 		generatedPath := filepath.Join(tmpDir, pkg.Name+".aid")
-		uniqueName := aidFileName(pkg)
-		targetPath := filepath.Join(project.AidDir, uniqueName+".aid")
+		aidFile := aidNames[i] + ".aid"
+		targetPath := filepath.Join(project.AidDir, aidFile)
 
-		if _, err := os.Stat(generatedPath); err == nil {
-			data, readErr := os.ReadFile(generatedPath)
-			if readErr == nil {
-				os.WriteFile(targetPath, data, 0644)
-			}
-			os.Remove(generatedPath) // clean up temp
+		// aid-gen-go exits 0 even when it could not parse the package, so the
+		// output file is the only evidence of success. Without it, leave any
+		// existing .aid file and its stamp alone.
+		data, err := os.ReadFile(generatedPath)
+		if err != nil {
+			continue
+		}
+		os.Remove(generatedPath) // clean up temp
+		if err := os.WriteFile(targetPath, data, 0644); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("failed to write %s: %v", aidFile, err))
+			continue
 		}
 
 		stampCodeVersion(targetPath, pkgDir)
+		result.written[aidFile] = true
 
 		result.PackagesProcessed++
 		result.FilesGenerated++
@@ -152,14 +144,16 @@ func generateExternal(project *detect.Project, generatorName string) (*Result, e
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
+	before := snapshotAids(project.AidDir)
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("generator failed: %w", err)
 	}
 
-	aids, _ := filepath.Glob(filepath.Join(project.AidDir, "*.aid"))
+	written := before.writtenSince(project.AidDir)
 	return &Result{
-		PackagesProcessed: len(aids),
-		FilesGenerated:    len(aids),
+		PackagesProcessed: len(written),
+		FilesGenerated:    len(written),
+		written:           written,
 	}, nil
 }
 
